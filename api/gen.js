@@ -10,50 +10,62 @@ function generatePassword() {
     return `Necxaa${rand}-TEAM`; 
 }
 
-export default async function handler(req, res) {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    const reqName = req.query.name || "NecxaaTeam";
-    const reqRegion = req.query.region || "ID";
+// FUNGSI BUAT 1 AKUN
+async function createOneAccount(name, region) {
     const password = generatePassword();
-    const payload = { app_id: 100067, client_type: 2, password: password, source: 2 };
-    const bodyJson = JSON.stringify(payload);
-    
+    const payload = JSON.stringify({ app_id: 100067, client_type: 2, password: password, source: 2 });
     const hmac = crypto.createHmac('sha256', HEX_KEY);
-    hmac.update(bodyJson);
+    hmac.update(payload);
     const signature = hmac.digest('hex');
 
     try {
-        const regResponse = await axios.post('https://100067.connect.garena.com/api/v2/oauth/guest:register', bodyJson, {
+        const reg = await axios.post('https://100067.connect.garena.com/api/v2/oauth/guest:register', payload, {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Linux; Android 12; SM-G991B)',
                 'Content-Type': 'application/json; charset=utf-8',
                 'Authorization': `Signature ${signature}`,
                 'X-Forwarded-For': `${Math.floor(Math.random()*255)}.${Math.floor(Math.random()*255)}.1.1`
-            },
-            timeout: 15000
+            }
         });
-
-        if (regResponse.data && regResponse.data.data && regResponse.data.data.uid) {
-            const uid = regResponse.data.data.uid;
-            const tokenPayload = new URLSearchParams({
+        if (reg.data && reg.data.data && reg.data.data.uid) {
+            const uid = reg.data.data.uid;
+            const tokenParams = new URLSearchParams({
                 uid: uid, password: password, response_type: 'token', client_type: '2',
                 client_secret: HEX_KEY.toString('utf-8'), client_id: '100067'
             });
-
-            const tokenResponse = await axios.post('https://100067.connect.garena.com/oauth/guest/token/grant', tokenPayload.toString(), {
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                timeout: 15000
+            const tok = await axios.post('https://100067.connect.garena.com/oauth/guest/token/grant', tokenParams.toString(), {
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
             });
-
-            if (tokenResponse.data && tokenResponse.data.access_token) {
-                return res.status(200).json({
-                    success: true, author: "Necxaa Team (Vercel)",
-                    accounts: [{ uid: uid.toString(), password: password, name: reqName, region: reqRegion, jwt_token: tokenResponse.data.access_token }]
-                });
+            if (tok.data && tok.data.access_token) {
+                return { uid: uid.toString(), password: password, name: name, region: region, jwt_token: tok.data.access_token };
             }
         }
-        return res.status(400).json({ success: false, message: "Gagal dapet token" });
-    } catch (error) {
-        return res.status(500).json({ success: false, message: error.message });
+        return null;
+    } catch (e) { return null; }
+}
+
+// HANDLER UTAMA
+export default async function handler(req, res) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    const name = req.query.name || "NecxaaTeam";
+    const region = req.query.region || "ID";
+    const count = parseInt(req.query.count) || 1; // <--- INI PARAMETER COUNTNYA
+
+    // Jalanin 'count' secara PARALEL
+    const promises = [];
+    for (let i = 0; i < count; i++) {
+        promises.push(createOneAccount(name, region));
+    }
+    
+    // Tungguin semua selesai
+    const results = await Promise.all(promises);
+    
+    // Filter yang gagal (null)
+    const accounts = results.filter(a => a !== null);
+
+    if (accounts.length > 0) {
+        return res.status(200).json({ success: true, author: "Necxaa Team (Mass)", accounts: accounts });
+    } else {
+        return res.status(400).json({ success: false, message: "Gagal generate semua akun" });
     }
 }
